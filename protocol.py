@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import re
 
 MAX_FRAME = 8192
@@ -26,6 +27,17 @@ def port_number(value):
     if not 1 <= port <= 65535:
         raise argparse.ArgumentTypeError("port must be between 1 and 65535")
     return port
+
+
+def positive_seconds(value):
+    """Validate finite, positive reconnect grace periods."""
+    try:
+        seconds = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("use a positive number") from None
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("use a finite number greater than 0")
+    return seconds
 
 
 def valid_alias(value):
@@ -66,7 +78,7 @@ def pop_message(buffer):
     if end == -1:
         return None
     raw = bytes(buffer[:end])
-    del buffer[:end + 1]
+    del buffer[: end + 1]
     try:
         message = json.loads(
             raw.decode("utf-8"),

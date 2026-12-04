@@ -1,9 +1,11 @@
 """Join CommandFleet and play from a terminal."""
 
 import argparse
+import os
 from queue import Empty, Queue
 import select
 import socket
+import struct
 import sys
 import threading
 
@@ -31,10 +33,26 @@ def parse_args():
 
 
 def read_commands(commands):
-    """Allow the socket loop to receive updates while stdin is waiting."""
-    for line in sys.stdin:
-        commands.put(line.strip())
-    commands.put(None)
+    """Wait on stdin separately; only the main thread owns the socket.
+
+    Raw reads avoid a daemon holding Python's buffered-stdin lock at exit.
+    """
+    pending = bytearray()
+    try:
+        while True:
+            data = os.read(sys.stdin.fileno(), 1024)
+            if not data:
+                if pending:
+                    commands.put(pending.decode("utf-8", errors="replace"))
+                commands.put(None)
+                return
+            pending.extend(data)
+            while b"\n" in pending:
+                line, _, rest = pending.partition(b"\n")
+                pending[:] = rest
+                commands.put(line.decode("utf-8", errors="replace").strip())
+    except (OSError, ValueError):
+        commands.put(None)
 
 
 def show_boards(view):
@@ -73,13 +91,23 @@ class ClientGame:
         self.active = None
         self.awaiting_move = False
         self.incoming = bytearray()
+        self.paused = False
+        self.completed_turns = 0
 
     def your_turn(self):
-        return self.player_id is not None and self.active == self.player_id
+        return (
+            not self.paused
+            and self.player_id is not None
+            and self.active == self.player_id
+        )
 
     def show_turn(self):
-        if self.your_turn():
-            print("Your Turn — enter row col (0–9), or quit.", flush=True)
+        if self.paused:
+            print("Game paused — waiting for reconnection.", flush=True)
+        elif self.your_turn():
+            print(
+                "Your Turn — enter row col (0–9), quit, or drop.", flush=True
+            )
         elif self.active is not None:
             print(f"Waiting for {self.opponent}...", flush=True)
 
@@ -93,7 +121,17 @@ class ClientGame:
             print(
                 f"Match started: you are {self.player_id} vs {self.opponent}."
             )
-        elif kind == "STATE_UPDATE":
+        elif kind in {"STATE_UPDATE", "STATE_RESUME"}:
+            if kind == "STATE_RESUME":
+                self.player_id = payload["player_id"]
+                self.opponent = payload["opponent_alias"]
+                print("STATE_RESUME: saved match restored.", flush=True)
+            self.paused = payload["paused"]
+            self.completed_turns = payload["completed_turns"]
+            if self.paused:
+                missing = ", ".join(payload["disconnected_players"])
+                print(f"TEMPORARILY_DISCONNECTED: {missing}", flush=True)
+            print(f"Completed turns: {self.completed_turns}", flush=True)
             self.active = payload["active_player"]
             self.awaiting_move = False
             move = payload["last_move"]
@@ -111,11 +149,18 @@ class ClientGame:
             self.awaiting_move = False
             code = payload["code"]
             print(f"[ERROR] {code}: {payload['message']}", flush=True)
-            if code in {"ROOM_FULL", "ALIAS_TAKEN", "MESSAGE_TOO_LARGE"}:
+            if code in {
+                "ROOM_FULL",
+                "ALIAS_TAKEN",
+                "MESSAGE_TOO_LARGE",
+                "SESSION_EXPIRED",
+            }:
                 return 1
             self.show_turn()
+        elif kind == "PING":
+            self.sock.sendall(encode("PONG"))
         elif kind == "GAME_OVER":
-            if payload["final_state"] and payload["result"] == "forfeit":
+            if payload["final_state"] and payload["result"] != "fleet_sunk":
                 show_boards(payload["final_state"])
             print(f"Game over ({payload['result']}): {payload['reason']}")
             winner = payload["winner"]
@@ -152,7 +197,8 @@ class ClientGame:
                 data = self.sock.recv(4096)
                 if not data:
                     print(
-                        "[ERROR] Server closed the connection.",
+                        "[ERROR] Connection lost. Re-run with the same alias "
+                        "to try resuming during the grace period.",
                         file=sys.stderr,
                     )
                     return 1
@@ -166,8 +212,25 @@ class ClientGame:
                 command = commands.get_nowait()
             except Empty:
                 continue
-            if command is None or command.lower() in {"q", "quit"}:
+            if command is None:
+                print(
+                    "Input closed. Reconnect using the same alias.", flush=True
+                )
+                return 0
+            if command.lower() in {"q", "quit"}:
                 self.quit()
+                return 0
+            if command.lower() == "drop":
+                # Linger zero creates a real reset, unlike a graceful quit.
+                layout = "hh" if os.name == "nt" else "ii"
+                self.sock.setsockopt(
+                    socket.SOL_SOCKET,
+                    socket.SO_LINGER,
+                    struct.pack(layout, 1, 0),
+                )
+                print(
+                    "Connection dropped for reconnection testing.", flush=True
+                )
                 return 0
             self.send_move(command)
 
@@ -213,18 +276,26 @@ def main():
             try:
                 return game.play(alias)
             except KeyboardInterrupt:
-                game.quit()
-                print("\nDisconnected.")
+                print(
+                    "\nDisconnected without quitting. Re-run this client "
+                    f"with --alias {alias} to resume during the grace period.",
+                    flush=True,
+                )
                 return 0
     except (KeyboardInterrupt, EOFError):
         print("\nCancelled.")
         return 0
-    except (ProtocolError, KeyError, TypeError):
+    except (ProtocolError, KeyError, TypeError, IndexError):
         print("[ERROR] Invalid response from the server.", file=sys.stderr)
         return 1
     except OSError as error:
         print(
             f"[ERROR] Connection to {args.hostname}:{args.port}: {error}",
+            file=sys.stderr,
+        )
+        print(
+            "If a match was running, re-run with the same alias to try "
+            "resuming within the server's grace period.",
             file=sys.stderr,
         )
         return 1
