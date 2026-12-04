@@ -1,31 +1,96 @@
 # CommandFleet
 
-A two-player naval strategy game for CS 457 Computer Networks. The server
-places five ships per player, tracks attacks and turns, and keeps the opponent's
-unhit ships hidden. Sprint 3 runs on localhost using Python 3.10+ and the
-standard library.
+A two-player command-line naval strategy game for CS 457 Computer Networks.
+The server places five ships per player on independent 10x10 boards, validates
+attacks, and hides the opponent's unhit ships. Sprint 5 adds stateful reconnection
+and heartbeat-based loss detection. Python 3.10+ and the standard library are
+sufficient; there are no runtime packages to install.
 
-## Play locally
+## Run locally
 
-Run these commands from the repository root in three separate terminals,
-starting with the server. On Windows, `py -3` can replace `python3`.
+Open three terminals in the repository root. With your Windows virtual
+environment active, use these complete commands:
 
 | Terminal | Command |
 | --- | --- |
-| Server | `python3 server.py -p 45700` |
-| First client | `python3 client.py -i localhost -p 45700 --alias Madison` |
-| Second client | `python3 client.py -i localhost -p 45700 --alias Alex` |
+| Server | `python server.py -p 45700` |
+| Client 1 | `python client.py -i localhost -p 45700 --alias Madison` |
+| Client 2 | `python client.py -i localhost -p 45700 --alias Alex` |
 
-When the client says **Your Turn**, enter a row and column from 0 through 9,
-such as `3 7`. Both hits and misses use a turn. The game ends when all 17
-opposing ship cells have been hit. Type `quit` to leave; leaving during a
-match gives the other player a forfeit win. To start another match, launch
-both clients again while the server keeps running. Ctrl+C stops the server.
+On Alpine/CML, use `python3`. The server binds 0.0.0.0. In CML, run it on
+MW-Server and run each client on its own client node with
+`-i server.wacaser.edu`. The existing R1 DNS record must resolve that name to
+192.168.20.100. This distribution has been tested on localhost, not yet verified
+under your CML impairments.
 
-Use `python3 server.py -h` and `python3 client.py -h` for help. The
-`--alias` flag is optional; omit it to get an interactive prompt.
-The client resolves whatever name is passed to `-i`. For Sprint 4, use
-`-i server.wacaser.edu` once that record is configured in CML.
+## Play and reconnect
+
+Enter a row and column from 0 through 9 when the client says Your Turn, for
+example `3 7`. Both hits and misses consume the turn. Invalid/repeated attacks
+do not. The first player to hit all 17 opposing ship cells wins.
+
+| Action | Effect |
+| --- | --- |
+| `quit` or `q` inside the client | Intentional permanent quit, immediate forfeit during a match. |
+| Ctrl+C inside the client or closing its terminal | Unexpected loss, server retains the match for reconnection. |
+| `drop` inside the client | Intentional TCP reset for the reconnection demonstration. |
+| Ctrl+C in the server | Stops the server and loses its in-memory state. |
+
+After a client loss the game pauses. Restart that client with the **same alias**
+within the 60-second grace period. For example, run Madison's exact client
+command again. Both clients receive STATE_RESUME with unchanged boards, turn,
+and scores. The match resumes when both are connected. If a deadline expires,
+a connected opponent wins by forfeit; if both are offline, the match is abandoned.
+Grace starts when the loss is detected. The server detects silent peers after
+30 seconds without inbound bytes and sends PING heartbeats every 5 seconds.
+A temporary TCP retransmission does not itself count as a disconnect.
+
+## CLI options
+
+| Program | Options |
+| --- | --- |
+| `client.py` | `-h` help; required `-i` hostname and `-p` port; optional `--alias` (otherwise prompted). |
+| `server.py` | `-h` help; required `-p` port; optional `--grace-seconds` (default 60). |
+
+The client uses socket.gethostbyname(). DNS failure prints router configuration
+guidance and exits with status 1. Run
+`python client.py -i commandfleet-test.invalid -p 45700` to test that path.
+
+## Tests and current scope
+
+Follow [SPRINT5_TESTING.md](SPRINT5_TESTING.md) to reproduce the reconnect test.
+Run all local checks with:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+[Local reconnect log](evidence/sprint5_local_reconnect_log.txt) and
+[local test results](evidence/sprint5_local_test_results.txt) document local
+verification only. The required CML capture, impairment screenshots, video, and
+combined Sprint 5 report must be collected from your own deployment. A video
+link should be added here when the recording is ready.
+
+Alias-based reconnection is a classroom mechanism, not account authentication.
+Do not expose this service to the public internet as an authenticated game.
+A production design would use secret resume tokens, protected transport, and
+persistent storage. The server's leaderboard is in memory and limited to 64
+unique aliases per process to keep score snapshots within the frame limit.
+
+## Repository layout and final specifications
+
+| File or folder | Contents |
+| --- | --- |
+| `server.py`, `client.py`, `protocol.py` | Non-blocking authoritative server, terminal client, LF-delimited JSON helpers. |
+| `tests/` | Real-TCP regression tests. |
+| `SPRINT5_TESTING.md` | Manual local disconnect/reconnect walkthrough. |
+| `sprint_0_sow.md` | Original proposal, retained unchanged. Final reconnect behavior is specified below. |
+| `sprint_1_protocol.md`, `sprint_1_fsm.md` | Exact final messages and Mermaid server FSM. |
+| `sprint_2_concurrency.md`, `sequence_diagram.md` | State isolation, client input, score synchronization, and message sequences. |
+| `ai_prompts.md` | Early implementation prompts and Sprint 5 scope update. |
+| `Sprint_4/` | Prior topology, capture, network report, and supporting screenshots. |
+| `sprint_4_topology.yaml` | Copy of the configured Sprint 4 topology for the final required filename. |
+| `evidence/` | Earlier screenshots plus actual local Sprint 5 test logs. |
 
 ## Verify Sprint 3
 
@@ -38,18 +103,6 @@ The client resolves whatever name is passed to `-i`. For Sprint 4, use
 - To exercise DNS failure, run
   `python3 client.py -i commandfleet-test.invalid -p 45700`. The client
   prints Cisco DNS configuration guidance and exits with status 1.
-
-## Design documents
-
-- [Protocol blueprint](protocol_blueprint.md) and
-  [server state machine](fsm_specification.md)
-- [Concurrency design](concurrency_design.md) and
-  [sequence diagrams](sequence_diagram.md)
-- [AI implementation plan](ai_prompts.md) and
-  [statement of work](sow_template.md)
-
-The leaderboard lives in memory. It retains up to 64 unique aliases per
-server process to keep score snapshots within the 8,192-byte frame limit.
 
 ## Sprint 3 gameplay evidence
 

@@ -1,5 +1,7 @@
 # CommandFleet AI prompting and constraint strategy
 
+**Sprint 5 update:** The early prompts below are historical plans. Their immediate-forfeit and no-reconnection constraints are superseded by [sprint_1_protocol.md](sprint_1_protocol.md), [sprint_1_fsm.md](sprint_1_fsm.md), and [sprint_2_concurrency.md](sprint_2_concurrency.md). The Sprint 5 task is to preserve the original match on unexpected loss, support alias-based STATE_RESUME, distinguish quit from Ctrl+C, and verify preservation with real local TCP tests. CML traces, screenshots, video narration, and retrospective claims must come from actual testing, not generated evidence.
+
 **Author:** Madison Wacaser  
 **Status:** Sprint 1 implementation plan. Prompts below are planned templates; they are not presented as a record of prompts already used.
 
