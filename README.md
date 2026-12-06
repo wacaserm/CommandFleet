@@ -8,7 +8,7 @@ sufficient; there are no runtime packages to install.
 
 ### Demo
 
-[Watch the CommandFleet demo](https://github.com/wacaserm/CommandFleet/blob/main/evidence/sprint5_demo.mp4)
+[Watch the CommandFleet demo](https://youtu.be/vXkBrZ_8vCk))
 
 This demo shows a player disconnecting mid-game and reconnecting to the
 same match with the board and previous moves restored.
