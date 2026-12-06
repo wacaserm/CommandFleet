@@ -91,19 +91,6 @@ and reconnect notifications while the player is deciding what to type.
 
 ### Project retrospective
 
-**What went right.** The server kept ownership of the match, which made it
-possible to preserve the board and turn when a client disconnected. The
-returning player could reconnect with the same alias and receive a
-`STATE_RESUME` snapshot. Having a separate message for resumption made it
-easy to identify in the console logs and verify that play continued from
-the same turn. The CML topology also gave me a way to show how DNS and
-routing supported the game and how TCP behaved when the link was impaired.
+What could be improved. One alternative I considered was using a thread per client. That would make each client’s receive loop simpler to write, but it would require locks or a queue to coordinate changes to shared state like the boards, scores, and turn order. I would keep the selector-based server for a two-player game. If I added support for multiple matches, I would measure how long it takes for players to receive updates under load. If sending a full board after every move became a bottleneck, I would try sending only the changes during normal play and keep the full snapshot for reconnection.
 
-**What I would improve.** One challenge was distinguishing a temporary
-connection loss from an intentional quit. The first should pause the match,
-while the second should end it as a forfeit. I would make the paused-game
-message clearer by showing which player disconnected and how much time
-remains to rejoin. I would also replace alias-only reconnection with a
-server-issued resume token, then test repeated disconnects and reconnects
-while the link is impaired. If the project needed to recover from a server
-restart, I would save match state outside the server process.
+For future refinement, I would replace same-alias reconnection with a server-issued resume token so a player’s alias alone can’t reclaim their spot. I would also show a countdown when a match is paused so both players know how long they have to reconnect. A separate improvement would be saving match state to disk so players could recover after a server restart as well as after losing their connection.
