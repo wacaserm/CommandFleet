@@ -6,6 +6,13 @@ attacks, and hides the opponent's unhit ships. Sprint 5 adds stateful reconnecti
 and heartbeat-based loss detection. Python 3.10+ and the standard library are
 sufficient; there are no runtime packages to install.
 
+### Demo
+
+[Watch the CommandFleet demo](VIDEO_URL)
+
+This demo shows a player disconnecting mid-game and reconnecting to the
+same match with the board and previous moves restored.
+
 ## Run locally
 
 Open three terminals in the repository root. With your Windows virtual
