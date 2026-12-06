@@ -34,3 +34,76 @@ The connection’s initial RTT was 203.662 ms.
 After reconnecting with the same alias within the 60-second grace
 period, the client received STATE_RESUME. The server preserved the
 board, scores, completed turns, and active player.
+
+![CML Link Conditioning settings for the Sprint 5 gameplay capture](evidence/sprint_5_cml_link_conditions.png)
+
+*Figure 1. Link conditioning was enabled on the MW-R1 Gi0/3 to MW-Server
+eth0 link during the capture. The configured latency was [value] ms,
+jitter was [value] ms, and packet loss was [value]%.*
+
+
+## Part B — Architectural Choices and Project Retrospective
+
+### Concurrency model
+
+I used `selectors.DefaultSelector` on the server so one event loop could
+manage both client connections and own the authoritative game state. The
+selector tells the server when a socket is ready to read or write. Each
+connection has its own input and output buffers. If a socket writes only
+part of a message, the server keeps the remaining bytes queued and sends
+them when the socket is writable again.
+
+A thread per client would make each receive loop simpler to write using
+blocking sockets. It would also add a stack and scheduling overhead for
+each thread, along with context switches as those threads run. Since both
+players share a board state, turn order, and scores, the threads would
+need mutexes or a queue to coordinate updates. With one server event
+loop, a move, disconnect, or reconnect can update the match state before
+the next event is processed. Reconnecting replaces the player's socket
+while preserving the saved board, score, and turn.
+
+The trade-off is that a slow handler can delay every connection in the
+event loop. CommandFleet handles one match, and operations such as
+validating a move and building a board update are small. If I expanded
+the server to support many matches, I would measure how the event loop
+performs under load and consider isolating match state by room.
+
+The client uses a different approach. A background thread reads terminal
+input and places commands in a queue. The main client thread uses
+`select.select()` to monitor the socket so it can display board updates
+and reconnect notifications while the player is deciding what to type.
+
+### Python standard libraries
+
+| Library | How I used it |
+| --- | --- |
+| `socket` | Resolve the server hostname, establish TCP connections, and send and receive game messages. |
+| `selectors` | Monitor readiness across the server's listening and client sockets in one event loop. |
+| `select` | Check client socket readiness while the client also processes queued terminal input. |
+| `threading`, `queue` | Read terminal input in the background and pass commands safely to the main client thread. |
+| `argparse`, `math` | Parse command-line options and validate the port and reconnect grace period. |
+| `json`, `re` | Encode and decode the newline-delimited JSON protocol and validate player aliases. |
+| `dataclasses`, `enum` | Represent connection state and give server states explicit names. |
+| `time` | Track heartbeat and reconnect deadlines with a monotonic clock. |
+| `random` | Place fleets and select the starting player. |
+| `os`, `sys` | Handle terminal I/O, error messages, and exit status. |
+| `struct` | Pack the socket option used by the client's `drop` command to demonstrate a TCP reset. |
+
+### Project retrospective
+
+**What went right.** The server kept ownership of the match, which made it
+possible to preserve the board and turn when a client disconnected. The
+returning player could reconnect with the same alias and receive a
+`STATE_RESUME` snapshot. Having a separate message for resumption made it
+easy to identify in the console logs and verify that play continued from
+the same turn. The CML topology also gave me a way to show how DNS and
+routing supported the game and how TCP behaved when the link was impaired.
+
+**What I would improve.** One challenge was distinguishing a temporary
+connection loss from an intentional quit. The first should pause the match,
+while the second should end it as a forfeit. I would make the paused-game
+message clearer by showing which player disconnected and how much time
+remains to rejoin. I would also replace alias-only reconnection with a
+server-issued resume token, then test repeated disconnects and reconnects
+while the link is impaired. If the project needed to recover from a server
+restart, I would save match state outside the server process.
